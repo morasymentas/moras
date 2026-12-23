@@ -82,6 +82,10 @@ input[type=text]{font:600 20px "Saira Condensed",sans-serif;width:100%;height:50
   <div id="white"></div>
 </div>
 <div id="modal" role="dialog" aria-modal="true"></div>
+<script>
+// Si algo impide arrancar, se dice cuál es el problema en vez de quedarse en "Cargando…"
+addEventListener('error', e => { const p = document.querySelector('#ui .home p'); if (!p || !p.textContent.startsWith('Cargando')) return; const t = e.message || 'no se pudo cargar ' + (e.target?.src || 'un archivo').split('/').pop(); p.textContent = /webgl/i.test(t) ? 'Este navegador no tiene gráficos 3D (WebGL). Abrí el juego en Safari o Chrome actualizado.' : 'No se pudo iniciar: ' + t; }, true);
+</script>
 <script src="three.min.js"></script>
 <script src="data.js"></script>
 <script src="arte.js"></script>
