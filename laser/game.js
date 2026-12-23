@@ -82,7 +82,7 @@ async function sensorsOn() {
   const [c] = await direct();
   if (c.status === 'fulfilled') {
     Sens.stream?.getTracks().forEach(t => t.stop());
-    Sens.stream = c.value; const v = $('#cam'); v.srcObject = c.value; v.classList.add('on'); Sens.cam = true; v.play().catch(() => {});
+    Sens.stream = c.value; const v = $('#cam'); v.srcObject = c.value; v.classList.add('on'); Sens.cam = true; if (Duel.on) Ojo.load(); v.play().catch(() => {});
   }
   await new Promise(r => setTimeout(r, 900));
   Sens.asked = true;
@@ -105,7 +105,7 @@ const flash = [0, 1].map(i => { const f = new THREE.Sprite(new THREE.SpriteMater
 let W = 1, H = 1, fov = 60;
 function size() {
   W = innerWidth; H = innerHeight; R.setPixelRatio(PR); R.setSize(W, H, false);
-  cam.aspect = showCam.aspect = gunCam.aspect = W / H; fov = W > H ? 42 : 62; gunCam.fov = W > H ? 44 : 62; [cam, showCam, gunCam].forEach(c => c.updateProjectionMatrix());
+  cam.aspect = showCam.aspect = gunCam.aspect = W / H; fov = W > H ? 42 : 62; { const v = $('#cam'); if (Sens.cam && v.videoWidth) fov = 2 * Math.atan(H / 2 / (Ojo.focal(v) * Math.max(W / v.videoWidth, H / v.videoHeight))) / DEG; } gunCam.fov = W > H ? 44 : 62; [cam, showCam, gunCam].forEach(c => c.updateProjectionMatrix());
 }
 // pantallita de munición que lleva cada arma
 const ammoCv = document.createElement('canvas'); ammoCv.width = 108; ammoCv.height = 68; const ammoTex = new THREE.CanvasTexture(ammoCv);
@@ -131,7 +131,7 @@ const show = new THREE.Scene(), showCam = new THREE.PerspectiveCamera(30, 1, .1,
   const k = new Arte.Kit(), m = Arte.mats; for (let i = -4; i <= 4; i++) { if (!i) continue; k.box(m.dark(), .3, 9, .3, i * 1.25, 2, -5.4, 0, 0, 0, .03); k.box(m.light(i % 2 ? '#ff5a3a' : '#ffd9c4'), .035, 7, .02, i * 1.25, 2.2, -5.23, 0, 0, 0, .004); } k.done(show);
 }
 const showFloor = new THREE.Mesh(new THREE.CircleGeometry(9, 48), new THREE.MeshBasicMaterial({ color: lin('#160c0b'), transparent: true, opacity: .8 })); showFloor.rotation.x = -Math.PI / 2; show.add(showFloor);
-addEventListener('resize', size); addEventListener('orientationchange', () => setTimeout(size, 250)); size();
+$('#cam').addEventListener('resize', size); $('#cam').addEventListener('loadedmetadata', size); addEventListener('resize', size); addEventListener('orientationchange', () => setTimeout(size, 250)); size();
 
 const TV = () => TRAZAS.find(t => t.id === S.tracer).v, paintOf = id => { const p = S.paint[id]; return (p && p !== 'fab' && PINTURAS.find(x => x.id === p).v) || ARMA[id].col; };
 const buildGun = (id, live) => Arte.arma(id, { pintura: paintOf(id), traza: TV(), eq: S.eq[id] || {}, nombre: ARMA[id].n.toUpperCase(), zoom: statsOf(id).zoom, pantalla: live ? ammoTex : null });
@@ -211,10 +211,11 @@ function targets() { // todo lo que se puede impactar, en ángulos
   const a = [];
   for (const d of G.drones) if (!d.dead) a.push({ d, dir: d.pos, dist: d.pos.length() });
   for (const s of G.shots) if (s.hp > 0) a.push({ s, dir: s.pos, dist: s.pos.length() });
-  for (const f of G.foes) if (f.dir && f.alive) a.push({ f, dir: f.dir, dist: 4 });
+  for (const f of G.foes) if (f.dir && f.alive) a.push({ f, dir: f.dir, dist: f.hh ? clamp(.85 / Math.tan(f.hh), 1.5, 12) : 4 });
   return a.sort((x, y) => x.dist - y.dist);
 }
 function test(t, dir) { // 0 no, 1 cuerpo, 2 ojo
+  if (t.f && t.f.hh) { const f = t.f, dy = Math.abs(wrap(yawOf(dir) - yawOf(t.dir))) * Math.cos(pitOf(dir)), up = (pitOf(dir) - pitOf(t.dir)) / f.hh, w = Math.max(1.1 * DEG, f.hw * .92); return dy < w && Math.abs(up) < 1.02 ? (up > .68 && dy < w * .6 ? 2 : 1) : 0; }
   if (t.f) { const dy = Math.abs(wrap(yawOf(dir) - yawOf(t.dir))) * Math.cos(pitOf(dir)), dp = Math.abs(pitOf(dir) - pitOf(t.dir)); return dy < 4.6 * DEG && dp < 13 * DEG ? (pitOf(dir) - pitOf(t.dir) > 7.5 * DEG && dy < 3 * DEG ? 2 : 1) : 0; }
   const an = dir.angleTo(t.dir);
   if (t.s) return an < Math.atan((t.s.r + .1) / t.dist) ? 1 : 0;
@@ -245,7 +246,7 @@ const CAIDA = { escopeta: [2.8, .45], pistola: [4.2, .78], subfusil: [3.6, .7] }
 function muzzlePos() { const m = G.guns[G.slot].m; m.updateWorldMatrix(true, false); const p = m.localToWorld(m.userData.muzzle.clone()), k = Math.tan(cam.fov * DEG / 2) / Math.tan(gunCam.fov * DEG / 2); p.x *= k; p.y *= k; return p.applyQuaternion(cam.quaternion); }
 function hitTarget(t, dmg, eye) {
   if (t.s) { t.s.hp -= dmg; if (t.s.hp <= 0) { Fx.boom(t.s.pos.clone(), '#ffd23f', .4); SFX.eye(); } return mark(1); }
-  if (t.f) { if (G.smoke > 0 || t.f.smoke) return; if (eye) dmg *= 1.4; hitFoe(t.f, dmg); num(t.dir.clone().multiplyScalar(4), dmg, eye); return mark(eye, t.f.hp <= 0); }
+  if (t.f) { if (G.smoke > 0 || t.f.smoke) return; if (t.f.lost) { if (!t.f.said || G.t - t.f.said > 1.5) { t.f.said = G.t; feed('Tapado'); } return; } if (eye) dmg *= 1.4; hitFoe(t.f, dmg); num(t.dir.clone().multiplyScalar(t.dist), dmg, eye); return mark(eye, t.f.hp <= 0); }
   const d = t.d; if (d.dead) return; if (eye) dmg *= 2 + (G.core.ojo || 0); else if (d.pl.length && !d.shieldOn) return hitPlate(d, dmg);
   if (d.shieldOn) { dmg *= .08; SFX.armor(); }
   hurtDrone(d, dmg, eye); mark(eye, d.dead);
@@ -436,6 +437,60 @@ const Net = {
 };
 Net.init();
 
+/* ───────── ojo: reconoce y sigue a las personas con la cámara ─────────
+   Un worker detecta gente en cada cuadro. Cada detección se pasa a una dirección del espacio con la orientación
+   que tenía el teléfono en ese instante, y se asigna al rival que corresponde por cercanía y por color de ropa. */
+const Ojo = {
+  w: null, ok: false, fail: false, busy: false, n: 0, people: [], log: [], cv: null, last: 0, FOV: 65, LAG: 70,
+  focal(v) { return Math.max(v.videoWidth, v.videoHeight) / 2 / Math.tan(this.FOV * DEG / 2); },
+  load() {
+    if (this.w || this.fail || !Sens.cam) return;
+    try { this.w = new Worker('vision/worker.js'); } catch { this.fail = true; return; }
+    this.w.onerror = () => { this.fail = true; this.ok = false; }; this.w.onmessage = e => { const m = e.data; if (m.fail) { this.fail = true; this.ok = false; } else if (m.ready) this.ok = true; else this.got(m); if (G?.mode === 'duelo' && Duel.m?.ph === 'mark' && !m.boxes) Duel.markUI(); }; this.w.postMessage({ init: 1 });
+  },
+  get on() { return this.ok && !this.fail && Sens.cam; },
+  frame(now) { // se llama en cada cuadro del duelo
+    this.log.push([now, cam.quaternion.clone()]); if (this.log.length > 40) this.log.shift();
+    const v = $('#cam'); if (!this.on || this.busy || now - this.last < 60 || v.readyState < 2 || !v.videoWidth) return;
+    const vw = v.videoWidth, vh = v.videoHeight, q = this.log.reduce((a, b) => Math.abs(b[0] - now + this.LAG) < Math.abs(a[0] - now + this.LAG) ? b : a)[1].clone(); let x = 0, y = 0, w = vw, h = vh;
+    if (this.n++ % 2) { // cuadro por medio, recorte ampliado donde está el rival: así se lo ve de lejos
+      const f = G.foes.filter(f => f.alive && f.dir).map(f => ({ f, p: this.toVideo(f.dir, q, vw, vh) })).filter(o => o.p && o.p[0] > 0 && o.p[0] < vw && o.p[1] > 0 && o.p[1] < vh).sort((a, b) => (a.f.seen || 0) - (b.f.seen || 0))[0], c = f ? f.p : [vw / 2, vh / 2], need = f?.f.hh ? 2 * Math.tan(f.f.hh) * this.focal(v) * 2.4 : 0, z = clamp(need, Math.min(vw, vh) * .42, Math.min(vw, vh)); w = h = z; x = clamp(c[0] - z / 2, 0, vw - z); y = clamp(c[1] - z / 2, 0, vh - z);
+    }
+    const k = 320 / Math.max(w, h), iw = Math.round(w * k), ih = Math.round(h * k); this.cv = this.cv || document.createElement('canvas'); if (this.cv.width !== iw || this.cv.height !== ih) { this.cv.width = iw; this.cv.height = ih; } const g = this.cx = this.cx || this.cv.getContext('2d', { willReadFrequently: true });
+    try { g.drawImage(v, x, y, w, h, 0, 0, iw, ih); const img = g.getImageData(0, 0, iw, ih); this.job = { x, y, w, h, k, vw, vh, q, img, now, f: this.focal(v) }; this.busy = true; this.last = now; this.w.postMessage({ id: this.n, img }); } catch { this.fail = true; }
+  },
+  toVideo(dir, q, vw, vh) { const p = dir.clone().applyQuaternion(q.clone().invert()); if (p.z > -.05) return null; const f = Math.max(vw, vh) / 2 / Math.tan(this.FOV * DEG / 2); return [vw / 2 - p.x / p.z * f, vh / 2 + p.y / p.z * f]; },
+  sign(img, b) { // huella de color del torso
+    const h = new Float32Array(32), x0 = Math.max(0, b[0] + b[2] * .25) | 0, x1 = Math.min(img.width, b[0] + b[2] * .75) | 0, y0 = Math.max(0, b[1] + b[3] * .18) | 0, y1 = Math.min(img.height, b[1] + b[3] * .5) | 0; let n = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * img.width + x) * 4, R = img.data[i], Gc = img.data[i + 1], B = img.data[i + 2], mx = Math.max(R, Gc, B), mn = Math.min(R, Gc, B), d = mx - mn; let k; if (d < 26 || d < mx * .2) k = 24 + Math.min(7, mx >> 5); else { let u = mx === R ? ((Gc - B) / d + 6) % 6 : mx === Gc ? (B - R) / d + 2 : (R - Gc) / d + 4; k = Math.min(11, u * 2 | 0) * 2 + (mx > 120 ? 1 : 0); } h[k]++; n++; }
+    if (!n) return null; for (let i = 0; i < 32; i++) h[i] /= n; const o = new Float32Array(32); for (let i = 0; i < 32; i++) { const e = i < 24; o[i] = h[i] * .7 + (e ? (h[(i + 22) % 24] + h[(i + 2) % 24]) * .15 : ((h[i - 1 < 24 ? i : i - 1]) + (h[i + 1 > 31 ? i : i + 1])) * .15); } return o;
+  },
+  like(a, b) { if (!a || !b) return .5; let s = 0; for (let i = 0; i < 32; i++) s += Math.sqrt(a[i] * b[i]); return Math.min(1, s); },
+  got(m) {
+    this.busy = false; const j = this.job; if (!j || !G || G.mode !== 'duelo') return; const full = j.w === j.vw && j.h === j.vh, a = [];
+    for (const b of m.boxes.sort((p, q) => q[4] - p[4])) {
+      if (b[3] < 14 || b[2] > b[3] * 1.6) continue; const e = 3, cut = (b[0] < e && j.x > 1) || (b[0] + b[2] > j.w * j.k - e && j.x + j.w < j.vw - 1) || (b[1] < e && j.y > 1) || (b[1] + b[3] > j.h * j.k - e && j.y + j.h < j.vh - 1); if (cut && !full) continue;
+      if (a.some(o => { const c = o.b, ix = Math.max(0, Math.min(b[0] + b[2], c[0] + c[2]) - Math.max(b[0], c[0])), iy = Math.max(0, Math.min(b[1] + b[3], c[1] + c[3]) - Math.max(b[1], c[1])), i = ix * iy; return i / Math.min(b[2] * b[3], c[2] * c[3]) > .7; })) continue;
+      const cx = j.x + (b[0] + b[2] / 2) / j.k, cy = j.y + (b[1] + b[3] / 2) / j.k; a.push({ b, dir: V((cx - j.vw / 2) / j.f, -(cy - j.vh / 2) / j.f, -1).normalize().applyQuaternion(j.q), hw: Math.atan(b[2] / j.k / 2 / j.f), hh: Math.atan(b[3] / j.k / 2 / j.f), sig: this.sign(j.img, b), at: j.now, sc: b[4] });
+    }
+    this.people = this.people.filter(p => j.now - p.at < (full ? 1 : 220)).concat(a); if (Duel.m?.ph === 'mark' && G.foes.every(f => !f.dir)) return; this.match(a, j);
+  },
+  match(a, j) {
+    const solo = Object.keys(Duel.m.pl).length === 2, foes = G.foes.filter(f => f.dir), prs = [];
+    for (const f of foes) for (const p of a) { const lost = f.seen ? (j.now - f.seen) / 1000 : 0, gate = (7 + Math.min(60, 26 * lost)) * DEG, an = (f.aim || f.dir).angleTo(p.dir), sim = this.like(f.sig, p.sig); if (an > gate) continue; if (lost > .8 && sim < (solo ? .45 : .68)) continue; if (!solo && sim < .45) continue; const sz = f.hh ? Math.abs(Math.log(p.hh / f.hh)) : 0; prs.push({ f, p, c: an / gate + (1 - sim) * (solo ? .6 : 1.4) + Math.min(.5, sz * .4) }); }
+    prs.sort((x, y) => x.c - y.c); const uf = new Set(), up = new Set(); for (const { f, p } of prs) { if (uf.has(f) || up.has(p)) continue; uf.add(f); up.add(p); this.lock(f, p); }
+    for (const f of foes) if (!uf.has(f)) { const v = this.toVideo(f.aim || f.dir, j.q, j.vw, j.vh); if (v && v[0] > j.x + j.w * .06 && v[0] < j.x + j.w * .94 && v[1] > j.y && v[1] < j.y + j.h) f.miss = (f.miss || 0) + 1; }
+  },
+  lock(f, p) { // actualiza dirección, tamaño, velocidad y ropa del rival
+    const dt = f.seen ? (p.at - f.seen) / 1000 : 9, re = dt > .7; if (re) { f.vy = 0; f.vp = 0; } else if (dt > .02) { const k = .45; f.vy = (f.vy || 0) * (1 - k) + clamp(wrap(yawOf(p.dir) - yawOf(f.aim)) / dt, -1.6, 1.6) * k; f.vp = (f.vp || 0) * (1 - k) + clamp((pitOf(p.dir) - pitOf(f.aim)) / dt, -1, 1) * k; }
+    f.aim = p.dir.clone(); f.hw = f.hw && !re ? f.hw + (p.hw - f.hw) * .4 : p.hw; f.hh = f.hh && !re ? f.hh + (p.hh - f.hh) * .4 : p.hh; f.seen = p.at; f.miss = 0; f.got = (f.got || 0) + 1; if (p.sig) f.sig = f.sig ? f.sig.map((v, i) => v + (p.sig[i] - v) * .06) : p.sig;
+  },
+  step(dt, now) { // entre detecciones, predice y suaviza
+    for (const f of G.foes) { if (!f.aim) continue; const age = Math.min(.3, (now - f.seen) / 1000), to = dirOf(yawOf(f.aim) + f.vy * age, clamp(pitOf(f.aim) + f.vp * age, -1.4, 1.4)); f.dir.lerp(to, 1 - Math.exp(-dt * 20)).normalize(); f.lost = this.on && f.got > 6 && f.miss > 9 && now - f.seen > 1100; }
+  },
+  near(dir, max) { return this.people.filter(p => performance.now() - p.at < 500).map(p => ({ p, a: p.dir.angleTo(dir) })).filter(o => o.a < Math.max(max, o.p.hw * 1.3)).sort((x, y) => x.a - y.a)[0]?.p; },
+};
+
 /* ───────── duelos ─────────
    Cada teléfono publica su estado completo. El que dispara suma daño acumulado por rival (d) y cada
    jugador calcula su propia vida con lo que publican los demás: si un mensaje se pierde, el próximo lo corrige. */
@@ -449,7 +504,7 @@ const Duel = {
     if (!cfg) { await new Promise(r => setTimeout(r, 1600)); this.change(this.net); if (!this.hostId()) { this.close(); throw Error('no-existe'); }
       if (this.m.ph !== 'lobby') { this.close(); throw Error('empezada'); } if (this.net.peers.size >= this.max()) { this.close(); throw Error('llena'); }
       if (this.m.mode === 'equipos') { const c = [0, 0]; this.net.peers.forEach(p => c[p.tm ? 1 : 0]++); this.s.tm = c[1] < c[0] ? 1 : 0; } }
-    this.push(); this.beat = setInterval(() => this.host() && this.tick(), 250); go('sala'); Lobby.publish();
+    this.push(); Ojo.load(); this.beat = setInterval(() => this.host() && this.tick(), 250); go('sala'); Lobby.publish();
   },
   max() { return this.m?.mode === 'equipos' ? 6 : 4; },
   close() { clearInterval(this.beat); clearTimeout(this.pt); this.pt = 0; this.net?.leave(); this.net = null; this.on = false; this.m = null; Lobby.publish(); },
@@ -520,9 +575,11 @@ const Duel = {
     if (m.ph === 'end' && el > 1500) this.set({ ph: 'lobby' });
   },
   markUI() {
-    const f = G.foes.find(x => !x.dir), b = $('#mark'); b.style.display = 'grid'; b.firstElementChild.textContent = f ? `Poné la mira en el pecho de ${f.n} y tocá Marcar. Después quedate en tu lugar y girá.` : 'Listo. Esperando a los demás…'; b.lastElementChild.style.display = f ? '' : 'none';
+    if (!G) return; const f = G.foes.find(x => !x.dir), b = $('#mark'), st = Ojo.on ? `Poné la mira sobre ${f?.n} hasta que su marco se ponga amarillo y tocá Marcar. Después el juego lo sigue solo.` : Sens.cam && !Ojo.fail ? 'Cargando el reconocimiento de personas… La primera vez tarda un poco.' : `Poné la mira en el pecho de ${f?.n} y tocá Marcar. Sin reconocimiento, quédense en su lugar.`;
+    b.style.display = 'grid'; b.firstElementChild.textContent = f ? st : 'Listo. Esperando a los demás…'; b.lastElementChild.style.display = f ? '' : 'none';
   },
-  markNow() { if (!G) return; const f = G.foes.find(x => !x.dir); if (!f) return; f.dir = aimDir(); SFX.eye(); buzz(30); if (G.foes.every(x => x.dir)) { this.s.mk = this.m.n; this.push(); } this.markUI(); },
+  markOn(f) { const p = Ojo.on && Ojo.near(aimDir(), 5 * DEG); f.seen = 0; f.aim = null; f.sig = null; f.lost = false; f.miss = 0; f.got = 0; f.hw = f.hh = 0; f.dir = aimDir(); if (p) { f.dir = p.dir.clone(); f.aim = p.dir.clone(); Ojo.lock(f, p); } SFX.eye(); buzz(30); return !!p; },
+  markNow() { if (!G) return; const f = G.foes.find(x => !x.dir); if (!f) return; if (Ojo.on && !Ojo.near(aimDir(), 5 * DEG) && !(f.tries >= 2)) { f.tries = (f.tries || 0) + 1; SFX.empty(); msg('No veo a nadie ahí', 'Apuntale al cuerpo entero, con luz', 1500); return; } this.markOn(f); if (G.foes.every(x => x.dir)) { this.s.mk = this.m.n; this.push(); } this.markUI(); },
 };
 function hitFoe(f, dmg) { const d = Duel.s.d; d[f.id] = Math.round(((d[f.id] || 0) + dmg) * 10) / 10; f.hp = Math.max(0, f.hp - dmg); f.hit = .15; Duel.push(); }
 function flashFoe(f) { const d = Duel.s.fl; d[f.id] = (d[f.id] || 0) + 1; Duel.push(); }
@@ -543,7 +600,7 @@ function frame(now) {
 }
 function step(dt) {
   G.t += dt; const w = G.w, l = G.later.filter(x => x.t <= G.t); if (l.length) { G.later = G.later.filter(x => x.t > G.t); for (const x of l) { x.f(); if (!G || G.paused) return; } }
-  G.cd -= dt; G.cool -= dt; G.streakT -= dt; G.up = Math.max(0, G.up - dt * 3.4); G.heat = Math.max(0, G.heat - dt * .45); G.blind -= dt; G.hurt = Math.max(0, G.hurt - dt * 2.4); if (G.smoke > 0 && (G.smoke -= dt) <= 0 && Duel.on) Duel.push(); if (Duel.on) Duel.s.sm = G.smoke > 0 ? 1 : 0;
+  G.cd -= dt; G.cool -= dt; G.streakT -= dt; G.up = Math.max(0, G.up - dt * 3.4); G.heat = Math.max(0, G.heat - dt * .45); G.blind -= dt; G.hurt = Math.max(0, G.hurt - dt * 2.4); if (G.smoke > 0 && (G.smoke -= dt) <= 0 && Duel.on) Duel.push(); if (G.mode === 'duelo') { const n = performance.now(); Ojo.frame(n); Ojo.step(dt, n); } if (Duel.on) Duel.s.sm = G.smoke > 0 ? 1 : 0;
   if (G.rel > 0 && (G.rel -= dt) <= 0) { G.ammo[G.slot] = w.m; hud(); }
   if (G.live && G.rel <= 0 && G.cd <= 0 && G.ammo[G.slot] > 0) {
     if (G.burst > 0) { shoot(); if (!G) return; G.burst--; G.cd = G.burst > 0 ? .065 : 60 / w.r; }
@@ -582,9 +639,14 @@ function draw(dt) {
   const foes = $('#foes'), off = [];
   for (const f of G.foes) {
     if (!f.dir) continue; if (!f.el) { f.el = document.createElement('div'); f.el.className = 'foe'; f.el.innerHTML = '<div class="fr"></div><div class="lb"><span></span><i><b></b></i></div>'; f.el.querySelector('span').textContent = f.n; foes.append(f.el); }
-    const q = project(f.dir), u = H / 2 / Math.tan(cam.fov * DEG / 2), fw = 2 * Math.tan(4.6 * DEG) * u, fh = 2 * Math.tan(13 * DEG) * u, vis = f.alive && !q.back; f.hit = (f.hit || 0) - dt; f.el.style.display = vis ? '' : 'none'; f.el.className = 'foe' + (f.hit > 0 ? ' h' : ''); f.el.style.opacity = f.smoke ? .3 : 1;
+    const q = project(f.dir), u = H / 2 / Math.tan(cam.fov * DEG / 2), fw = 2 * Math.tan(f.hw || 4.6 * DEG) * u, fh = 2 * Math.tan(f.hh || 13 * DEG) * u, vis = f.alive && !q.back; f.hit = (f.hit || 0) - dt; f.el.style.display = vis ? '' : 'none'; f.el.className = 'foe' + (f.hit > 0 ? ' h' : '') + (f.lost ? ' lost' : ''); f.el.querySelector('span').textContent = f.lost ? `Buscando a ${f.n}` : f.n; f.el.style.opacity = f.smoke ? .3 : 1;
     f.el.style.transform = `translate(${q.x}px,${q.y}px)`; f.el.firstChild.style.width = fw + 'px'; f.el.firstChild.style.height = fh + 'px'; f.el.lastChild.style.top = -fh / 2 - 6 + 'px'; f.el.querySelector('b').style.width = 100 * f.hp / HP_MAX + '%'; if (f.alive && G.live) off.push(q);
   }
+  if (G.mode === 'duelo') { // marcos de las personas vistas, mientras se marca
+    const mk = Duel.m?.ph === 'mark' || G.remark, pp = mk ? Ojo.people.filter(p => performance.now() - p.at < 500 && !G.foes.some(f => f.aim && f.aim.angleTo(p.dir) < p.hw)) : [], u = H / 2 / Math.tan(cam.fov * DEG / 2), pick1 = mk && Ojo.near(d, 5 * DEG);
+    G.pp = G.pp || []; pp.forEach((p, i) => { if (!G.pp[i]) { G.pp[i] = document.createElement('div'); G.pp[i].className = 'per'; foes.append(G.pp[i]); } const q = project(p.dir), e = G.pp[i], w = 2 * Math.tan(p.hw) * u, h = 2 * Math.tan(p.hh) * u; e.className = 'per' + (p === pick1 ? ' on' : ''); e.style.cssText = q.back ? 'display:none' : `width:${w}px;height:${h}px;transform:translate(${q.x - w / 2}px,${q.y - h / 2}px)`; }); for (let i = pp.length; i < G.pp.length; i++) G.pp[i].style.display = 'none';
+    const lost = G.live && G.foes.find(f => f.alive && (f.lost || (!Ojo.on && f.dir))); G.remark = !!(lost && lost.lost); $('#remark').style.display = lost ? '' : 'none'; if (lost) $('#remark').textContent = `Marcar a ${lost.n}`; G.rm = lost;
+  } else $('#remark').style.display = 'none';
   for (const o of G.drones) { const q = project(o.pos); off.push(q); const see = o.bar > 0 && !q.back && !o.boss && !o.dead; if (see && !o.el) { o.el = document.createElement('div'); o.el.className = 'bar'; o.el.innerHTML = '<b></b>'; foes.append(o.el); } if (o.el) { o.el.style.display = see ? '' : 'none'; if (see) { o.el.style.transform = `translate(${q.x - 28}px,${q.y - 1.7 * o.t.sz / o.dist * H / 2 / Math.tan(cam.fov * DEG / 2) - 12}px)`; o.el.firstChild.style.width = 100 * o.hp / o.max + '%'; } } }
   let n = 0; for (const q of off) { if (!q.back && q.x > 0 && q.x < W && q.y > 0 && q.y < H) continue; if (!arrows[n]) { arrows[n] = document.createElement('div'); arrows[n].className = 'arr'; } if (!arrows[n].parentNode) foes.append(arrows[n]); const an = Math.atan2(-q.vy, q.vx), rr = Math.min(W, H) * .33; arrows[n].style.cssText = `display:block;transform:translate(${W / 2 + Math.cos(an) * rr}px,${H / 2 + Math.sin(an) * rr}px) rotate(${an}rad)`; n++; }
   for (; n < arrows.length; n++) arrows[n].style.display = 'none';
@@ -603,7 +665,7 @@ const hold = (q, down, up) => { const e = $(q); e.addEventListener('pointerdown'
 hold('#fire', () => { if (!G) return; G.fire = true; G.fresh = true; if (G.live && G.ammo[G.slot] <= 0) SFX.empty(); }, () => { if (G) G.fire = false; });
 hold('#aim', () => { if (G) { G.ads = !G.ads; $('#aim').className = G.ads ? 'on' : ''; } });
 hold('#reload', reload); hold('#swap', () => G && G.guns[1] && setSlot(1 - G.slot));
-$('#mark button').addEventListener('click', () => Duel.markNow());
+$('#mark button').addEventListener('click', () => Duel.markNow()); hold('#remark', () => { if (G?.rm && Duel.on) { if (Duel.markOn(G.rm) || !Ojo.on) feed(`${G.rm.n} marcado`); else { G.rm.dir = aimDir(); feed('No lo veo'); } } });
 $('#pause').addEventListener('click', () => {
   if (!G || G.over) return; if (G.mode === 'duelo') return modal('<h2>¿Salir del duelo?</h2><p>La partida sigue sin vos.</p><div class="row"><button class="hot grow" data-a="no">Seguir jugando</button><button class="line" data-a="si">Salir</button></div>', e => { if (!e.dataset.a) return; closeModal(); if (e.dataset.a === 'si') { Duel.close(); endGame(); go('home'); } });
   G.paused = true; G.fire = false; modal(`<h2>Pausa</h2><button class="hot" data-a="go">Seguir</button><button data-a="cen">Centrar la vista</button>${G.mode === 'solo' ? '<button class="line" data-a="end">Terminar y cobrar</button>' : '<button class="line" data-a="end">Salir</button>'}`, e => { const a = e.dataset.a; if (!a) return; if (a === 'cen') { recenter(); } closeModal(); G.paused = false; if (a === 'end') { if (G.mode === 'solo') soloOver(); else { endGame(); go('home'); } } });
@@ -645,14 +707,14 @@ const SCR = {
     <div class="tabs">${PASE.map((p, i) => i >= S.claimed - 1 ? `<button class="${i < l ? 'on' : ''}">${i + 1}<br>${p.n}</button>` : '').join('')}</div>
     <h3 style="font-size:28px">Rango: ${rank().n}</h3><p>${S.wins} duelos ganados de ${S.matches}. ${RANGOS.filter(r => r.v > S.wins).slice(0, 1).map(r => `Te faltan ${r.v - S.wins} para ${r.n}.`).join('')}</p>
     <h3 style="font-size:28px">Tus mejores oleadas</h3><div class="list">${S.runs.length ? S.runs.map((r, i) => `<div class="tile"><span><b>${i + 1}. Oleada ${r.w}</b><small>${r.k} drones</small></span><span>${esc(r.d)}</span></div>`).join('') : '<p class="muted">Todavía no jugaste en solitario.</p>'}</div></div>`; },
-  ajustes: () => head('Ajustes') + `<div class="stack" style="max-width:520px"><label>Tu nombre<input type="text" id="nm" maxlength="14" value="${esc(S.name)}" autocomplete="off"></label>${[['snd', 'Sonido'], ['vib', 'Vibración (sólo Android)'], ['flash', 'Destellos blancos']].map(([k, n]) => `<button class="tile ${S.set[k] ? 'on' : ''}" data-set="${k}"><b>${n}</b><span class="pr">${S.set[k] ? 'Sí' : 'No'}</span></button>`).join('')}<button class="tile" data-set="sens"><b>Sensibilidad al arrastrar</b><span class="pr">${S.set.sens}×</span></button><button data-a="sens">Volver a pedir cámara y movimiento</button><p class="muted">Jugá en un lugar privado y despejado, quieto en tu sitio. Hay destellos: si te afectan las luces intermitentes, apagalos o no juegues. El progreso queda guardado en este navegador.</p></div>`,
+  ajustes: () => head('Ajustes') + `<div class="stack" style="max-width:520px"><label>Tu nombre<input type="text" id="nm" maxlength="14" value="${esc(S.name)}" autocomplete="off"></label>${[['snd', 'Sonido'], ['vib', 'Vibración (sólo Android)'], ['flash', 'Destellos blancos']].map(([k, n]) => `<button class="tile ${S.set[k] ? 'on' : ''}" data-set="${k}"><b>${n}</b><span class="pr">${S.set[k] ? 'Sí' : 'No'}</span></button>`).join('')}<button class="tile" data-set="sens"><b>Sensibilidad al arrastrar</b><span class="pr">${S.set.sens}×</span></button><button data-a="sens">Volver a pedir cámara y movimiento</button><p class="muted">Jugá en un lugar privado y despejado, sin correr. Hay destellos: si te afectan las luces intermitentes, apagalos o no juegues. El progreso queda guardado en este navegador.</p></div>`,
   unirse: () => head('Unirse') + `<div class="stack" style="max-width:520px"><input type="text" id="code" maxlength="4" placeholder="Código de 4 letras" autocapitalize="characters" autocomplete="off" autocorrect="off" style="text-transform:uppercase"><button class="hot" data-a="entrar">Entrar</button><h3 style="font-size:26px">Salas abiertas</h3><div id="open" class="stack"><p class="muted">Buscando…</p></div></div>`,
   sala: () => {
     const m = Duel.m; if (!m) return SCR.home(); const h = Duel.host(), eq = m.mode === 'equipos', a = Duel.all();
     return `<div class="head"><button class="dark" data-a="salir">Salir</button><h2>${eq ? 'Equipos' : 'Todos contra todos'}</h2></div><div class="stack" style="max-width:640px"><div class="row sp"><span>Código de la sala<br><span class="code">${esc(Duel.code)}</span></span>${HOSTED ? '<claude-share></claude-share>' : '<button data-a="invitar">Invitar</button>'}</div><div class="list">${a.map(([k, p]) => `<div class="tile ${p.rdy ? 'on' : ''}"><span><b>${esc(Duel.nm(k))}${k === Duel.net.me ? ' (vos)' : ''}</b><small>${[...RANGOS].reverse().find(r => N0(p.wins) >= r.v).n}${eq ? `, ${p.tm ? 'Equipo Sol' : 'Equipo Cian'}` : ''}</small></span><span class="pr">${p.host ? 'Anfitrión' : p.rdy ? 'Listo' : 'Esperando'}</span></div>`).join('')}</div>
     ${eq ? '<button data-a="team">Cambiarme de equipo</button>' : ''}
     ${h ? `<div class="row"><button class="grow line" data-a="rounds">Al mejor de ${m.rounds}</button><button class="grow line" data-a="even">${m.even ? 'Sin mejoras: iguales' : 'Con mejoras del taller'}</button></div><button class="hot" data-a="start">Empezar</button>` : `<p>Al mejor de ${m.rounds}, ${m.even ? 'armas sin mejoras' : 'con mejoras del taller'}.</p><button class="${Duel.s.rdy ? '' : 'hot'}" data-a="ready">${Duel.s.rdy ? 'Listo. Tocá para cancelar' : 'Estoy listo'}</button>`}
-    <p class="muted">Pónganse en el mismo lugar, separados unos metros y viéndose. Cada uno marca a sus rivales y juega sin moverse de su sitio.</p></div>`;
+    <p class="muted">Pónganse separados unos metros, viéndose de cuerpo entero y con buena luz. Cada uno marca a sus rivales y el juego los sigue por la cámara aunque se muevan; taparse sirve. Muévanse de a pasos cortos y mirando por dónde van.</p></div>`;
   },
 };
 let slotTab = 'mira';
@@ -683,7 +745,7 @@ function claimPass() { const got = []; while (S.claimed < level()) { const p = P
 /* antes de la primera partida: nombre, reglas y permisos */
 function ready(next) {
   if (S.name && Sens.asked) return next();
-  modal(`<h2>Antes de jugar</h2><label>Tu nombre<input type="text" id="pn" maxlength="14" value="${esc(S.name)}" autocomplete="off" placeholder="Jugador"></label><p>El juego usa la cámara para mostrar el lugar y el movimiento del teléfono para apuntar. La imagen no sale de tu teléfono.</p><p>Jugá en un lugar privado y despejado. No camines: girá en tu sitio. Hay destellos.</p><button class="hot" data-a="ok">Activar cámara y movimiento</button><button class="line" data-a="no">Jugar sin cámara</button>`,
+  modal(`<h2>Antes de jugar</h2><label>Tu nombre<input type="text" id="pn" maxlength="14" value="${esc(S.name)}" autocomplete="off" placeholder="Jugador"></label><p>El juego usa la cámara para mostrar el lugar y el movimiento del teléfono para apuntar. La imagen no sale de tu teléfono.</p><p>Jugá en un lugar privado y despejado. En los duelos el juego reconoce a las personas para seguirlas, todo dentro del teléfono. No corras mirando la pantalla. Hay destellos.</p><button class="hot" data-a="ok">Activar cámara y movimiento</button><button class="line" data-a="no">Jugar sin cámara</button>`,
     async b => {
       S.name = ($('#pn').value.trim() || 'Jugador').slice(0, 14); save(); b.disabled = true;
       if (b.dataset.a === 'ok') { b.textContent = 'Activando…'; await sensorsOn(); } else { audioOn(); Sens.asked = true; }
